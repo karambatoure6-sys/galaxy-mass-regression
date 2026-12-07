@@ -1,0 +1,21 @@
+# environment
+.venv/
+__pycache__/
+
+# competition data (not redistributable) -- place the Kaggle files at the repo root
+*.npy
+train_labels.csv
+sample_submission.csv
+
+# heavy / generated artefacts
+outputs/*.pt
+outputs/log_*.txt
+eda/
+
+# LaTeX build files
+report/*.aux
+report/*.log
+report/*.out
+
+# Gradescope archive
+*.zip

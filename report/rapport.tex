@@ -1,0 +1,190 @@
+\documentclass[10pt]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[french]{babel}
+\usepackage[margin=1.6cm]{geometry}
+\usepackage{graphicx,booktabs,amsmath,hyperref,caption}
+\captionsetup{font=small}
+\setlength{\parskip}{3pt}
+\setlength{\parindent}{0pt}
+\title{\vspace{-1.6cm}Compétition 2 : régression de la masse de lentilles gravitationnelles fortes}
+\author{Équipe Kaggle : \texttt{NOM\_EQUIPE} \quad --- \quad PRÉNOM NOM (matricule XXXXXXXX)}
+\date{\vspace{-0.8cm}}
+\begin{document}
+\maketitle
+
+\section{Exploration des données}
+Les cibles ($n=2000$) couvrent $[11.27, 11.84]$ dex (moyenne 11.588, écart-type 0.146) ; prédire la
+moyenne donne une MAE de 0.125 en entraînement (0.129 au classement public). Nous avons comparé
+systématiquement les statistiques des images d'entraînement et de test, ce qui a révélé deux écarts de
+distribution qui dominent tout le problème :
+
+\textbf{(1) Bruit.} Les images d'entraînement sont sans bruit : 57\,\% des pixels valent exactement 0 et
+les bords sont nuls. Les images de test ont un fond de moyenne nulle et d'écart-type 0.134 (estimateur
+robuste MAD sur les bords, très stable d'une image à l'autre : 0.123--0.146), sans corrélation entre pixels
+voisins (bruit blanc). En comparant la variance des résidus haute fréquence en fonction de l'intensité
+locale entre le test et des copies simulées du train, le modèle qui reproduit le test est
+$\mathrm{Var} = \sigma^2 + I/g$ avec $\sigma\approx0.134$ et un gain $g\approx 25$--$50$ (composante de Poisson).
+
+\textbf{(2) Position de la lentille.} Dans le train, la lentille est toujours au centre de l'image
+$(31.5, 31.5)$. Le rayon moyen (pondéré par le flux) autour de ce centre est déjà très prédictif
+(corrélation 0.77 avec $\log M$, pente 1.6 en log--log, proche du 2 attendu puisque
+$M(<\theta_E)\propto\theta_E^2$). Or la distribution de ces rayons est beaucoup plus large dans le test
+(quantiles 5--95\,\% du rayon du pixel le plus brillant : 5.4--26.3 px contre 7.9--19.6 px en train
+bruité), alors que le score de la moyenne (0.129) exclut des masses très différentes. L'inspection
+visuelle (fig.~\ref{fig:domain}) montre que \textbf{les lentilles de test sont décentrées}. Un CNN de
+localisation (section 2) estime des décalages à peu près uniformes sur $\pm10$ px par axe.
+
+\begin{figure}[h]\centering
+\includegraphics[width=0.92\linewidth]{../outputs/fig_domain.png}
+\vspace{-2mm}
+\caption{Gauche : images d'entraînement (sans bruit, centrées) et de test (bruitées, décentrées), croix =
+centre de l'image. Droite : décalages des lentilles de test estimés par le CNN de localisation.}
+\label{fig:domain}\vspace{-3mm}
+\end{figure}
+
+\section{Méthodologie}
+\textbf{Simulation du domaine de test.} Toute la méthode repose sur une augmentation « physique » : à chaque
+pas d'optimisation, on applique aux images propres d'entraînement (i) un élément aléatoire du groupe
+diédral $D_4$ (la masse est invariante par rotation/réflexion), (ii) une translation sous-pixel
+(interpolation bicubique, remplissage par 0) tirée de la distribution des décalages estimés sur le test
+(avec bruit de $\pm1$ px et symétrisation $D_4$), puis (iii) le bruit gaussien + poissonien avec des
+paramètres légèrement aléatoires ($\sigma\sim\mathcal U[0.115, 0.155]$, $\log g\sim\mathcal U[\log 15, \log 120]$,
+pas de terme de Poisson dans 15\,\% des cas) pour être robustes à une erreur d'estimation. Le bruit est
+ajouté \emph{après} la translation, comme dans le vrai test. La validation adversariale confirme cette
+simulation : un classifieur LightGBM distinguant images de test et images d'entraînement atteint une AUC
+de 1.00 (train propre), 0.95 (+ bruit) puis \textbf{0.55} (+ bruit + décalage).
+
+\textbf{Approche A --- régression linéaire sur $\log R$.} Rayon moyen pondéré par le flux autour du centre ;
+référence « physique » minimale.
+
+\textbf{Approche B --- features physiques + LightGBM.} 48 features calculées sur l'image lissée
+(gaussienne $\sigma=1$ px) et seuillée à $1.5\sigma_{\text{bruit}}$ : flux total, quantiles du rayon,
+profil radial normalisé (anneaux de 1.5 px), rayon du pic, couverture azimutale et moments angulaires
+$m=1,2$, ellipticité des moments d'ordre 2, flux central, nombre/flux/rayon des composantes connexes (nombre
+d'images multiples). LightGBM avec perte L1 (1500 arbres, taux 0.02, 31 feuilles, sous-échantillonnage 0.8),
+entraîné sur 4 copies bruitées/décalées de chaque image. Deux variantes : features autour du centre de
+l'image (B1) ou autour de la position de la lentille prédite par le CNN (B2).
+
+\textbf{Approche C --- CNN.} ResNet à pré-activation (2.9\,M paramètres, GELU, \emph{stem} $5\times5$
+stride 2, 4 étages de largeur 32--256, dropout spatial 0.1), \emph{pooling} global moyenne+max pour la
+tête de masse (quasi-invariance par translation, sans canal de coordonnées puisque le centre n'est pas
+fixe au test), et une tête auxiliaire qui régresse le décalage $(dx,dy)$ de la lentille (perte
+\emph{smooth} L1, poids 0.3) : connaître le centre est nécessaire pour mesurer le rayon d'Einstein, et
+cette tâche sert aussi à estimer la distribution des décalages du test. Entrée $\operatorname{arcsinh}(x/0.3)$
+pour comprimer la dynamique (1:300). Perte L1 sur la cible standardisée (métrique = MAE), AdamW
+(lr $2\cdot10^{-3}$, wd $5\cdot10^{-4}$), \emph{one-cycle}, 80 époques, lots de 64, moyenne exponentielle
+des poids (EMA 0.995), TTA sur les 8 éléments de $D_4$. Procédure en deux temps : un premier CNN entraîné
+avec un a priori gaussien sur les décalages ($\sigma=5$ px) prédit les décalages du test, dont la
+distribution empirique sert ensuite à l'entraînement final. Hyperparamètres fixés a priori à des
+valeurs usuelles, sans recherche systématique (contrainte : CPU uniquement, $\approx$15--30 s/époque).
+
+\textbf{Ensemble.} Moyenne pondérée (poids $\ge0$ de somme 1, minimisation de la MAE) des prédictions
+hors-fold ; le score du mélange est estimé par CV imbriquée pour ne pas sur-ajuster les poids.
+
+\section{Validation}
+Validation croisée à 5 folds stratifiés sur la cible. Point crucial : les images de validation sont une
+copie \emph{fixe} (graine) bruitée \emph{et} décalée selon le modèle du test, identique pour tous les modèles.
+Le tableau~\ref{tab:abl} montre pourquoi : la CV naïve sur images propres et centrées donne 0.023 pour un
+modèle qui obtiendrait $\approx$0.15 sur le test --- pire que la moyenne.
+Les cinq folds du CNN donnent 0.025--0.028 (écart-type 0.0015 entre folds), et deux graines
+diffèrent de 0.004 dex en moyenne : l'estimation est stable. Le score public de la soumission finale est
+\textbf{PUBLIC\_SCORE} (à compléter) ; l'écart attendu provient (i) du demi-test public de 518 images
+(erreur standard $\approx 0.03/\sqrt{518}\approx0.0015$) et (ii) d'une simulation imparfaite du domaine
+(AUC adversariale 0.55 et non 0.50). Indice favorable : l'écart moyen entre les prédictions du CNN et de
+LightGBM est identique sur la validation et sur le test (0.021 dex), ce qui n'aurait pas lieu si le test
+sortait du domaine simulé.
+
+\begin{table}[h]\centering\small
+\begin{tabular}{lccc}
+\toprule
+Simulation à l'entraînement & val.\ propre & val.\ bruitée & val.\ bruitée + décalée ($\approx$ test)\\
+\midrule
+aucune & 0.023 & 0.110 & \textbf{0.149} \\
+bruit & 0.027 & 0.025 & 0.102 \\
+bruit + décalage & 0.043 & 0.038 & \textbf{0.048} \\
+\bottomrule
+\end{tabular}
+\caption{MAE (dex) de LightGBM (approche B1) selon le domaine simulé à l'entraînement et celui de validation.}
+\label{tab:abl}\vspace{-3mm}
+\end{table}
+
+\section{Résultats}
+Toutes les MAE ci-dessous sont hors-fold (5 folds) sur la \emph{même} validation bruitée et décalée.
+
+\begin{table}[h]\centering\small
+\begin{tabular}{llcc}
+\toprule
+& Approche & centre supposé fixe & centre prédit / appris \\
+\midrule
+-- & Moyenne d'entraînement & \multicolumn{2}{c}{0.125 (public : 0.129)} \\
+A & Régression linéaire sur $\log R$ & 0.118 & 0.113 \\
+-- & Ridge, 48 features & 0.076 & 0.045 \\
+B & LightGBM, 48 features (B1 / B2) & 0.046 & 0.033 \\
+C & CNN ResNet + tête de position (graine 0 / graine 1) & -- & 0.0264 / 0.0264 \\
+-- & \textbf{Ensemble} (CNN$\times$2 : 0.91, LightGBM B2 : 0.09) & -- & \textbf{0.0264} \\
+\bottomrule
+\end{tabular}
+\caption{MAE (dex) hors-fold. Seuils de la compétition : 0.120 / 0.085 / 0.055.}
+\label{tab:res}\vspace{-3mm}
+\end{table}
+Le CNN est le meilleur modèle seul et divise par 1.2 l'erreur de LightGBM recentré. Recentrer les features sur
+la position prédite par le CNN fait passer LightGBM de 0.046 à 0.033. Le mélange pondéré donne le même
+score que les CNN seuls (le poids de LightGBM est faible et les deux graines de CNN sont presque identiques) ;
+il est retenu comme soumission finale (\texttt{submission\_ensemble.csv}) car il est un peu plus robuste.
+
+\begin{figure}[h]\centering
+\includegraphics[width=0.92\linewidth]{../outputs/fig_results.png}
+\vspace{-2mm}
+\caption{Gauche : ablation du tableau~\ref{tab:abl}. Droite : prédictions hors-fold de l'ensemble sur la
+validation de type test.}
+\label{fig:res}\vspace{-3mm}
+\end{figure}
+
+\section{Discussion}
+\textbf{Ce qui a fonctionné.} L'essentiel du gain vient de l'analyse du décalage de domaine et non du
+choix du modèle : simuler bruit \emph{et} translations fait passer LightGBM de 0.149 à 0.048 sur des
+données de type test (tableau~\ref{tab:abl}). Le CNN surpasse les features parce qu'il localise la lentille
+(erreur $\approx$2 px) et utilise toute la morphologie (arcs, contre-images, anneau partiel), là où les
+features radiales dépendent d'un centre estimé. La tête de position auxiliaire est doublement utile :
+elle oriente la représentation vers la géométrie de la lentille et fournit la distribution des décalages du test.
+La moyenne EMA des poids et la TTA $D_4$ stabilisent les prédictions.
+
+\textbf{Ce qui n'a pas fonctionné.} Le rayon moyen seul (approche A) plafonne à 0.11 : il est biaisé par le
+bruit, les images partielles et la dispersion intrinsèque (distances, profil de masse). Le CNN à pleine
+résolution était 4$\times$ plus lent ; nous ne l'avons pas entraîné jusqu'au bout. Moyenner des graines ou ajouter
+LightGBM n'apporte presque rien : les modèles font les mêmes erreurs.
+
+\textbf{Erreurs résiduelles et limites.} L'erreur ne dépend pas du décalage (MAE 0.025--0.027
+sur les quatre quartiles de $|\text{décalage}|$) mais du flux de la source : 0.037 pour le quartile le plus
+faible contre 0.020 pour le plus brillant. Les points aberrants (fig.~\ref{fig:res} ; 68 images à plus de
+0.08 dex, flux médian 38 contre 114) sont des sources faibles dont la contre-image disparaît dans le bruit :
+un seul arc ne contraint ni le centre ni le rayon d'Einstein. La distribution des
+décalages est estimée par un modèle (et élargie par son erreur) ; nous l'avons volontairement bruitée pour ne
+pas sur-ajuster. Pistes : réseaux équivariants par rotation, plus d'époques et de graines sur GPU, et
+apprentissage semi-supervisé sur les images de test non étiquetées (autorisé par le règlement).
+
+\section{Utilisation de l'IA}
+Nous avons utilisé un assistant de programmation (Claude Code) pour l'exploration, l'écriture du code et
+la mise en forme du rapport ; tous les chiffres ont été produits par le code fourni. Suggestions fausses
+de l'assistant et comment nous l'avons découvert : (1) sa première chaîne de traitement supposait la lentille
+centrée dans toutes les images (features radiales autour du centre) ; son score de CV (0.025) semblait
+excellent, mais la comparaison des distributions de features train/test puis l'inspection visuelle des
+images de test ont montré que les lentilles y sont décentrées, et l'ablation (tableau~\ref{tab:abl}) que ce
+modèle aurait obtenu $\approx$0.15 sur le test. (2) Il a proposé de passer PyTorch de 8 à 16 fils
+d'exécution pour accélérer l'entraînement sur CPU ; un test de vitesse a montré un gain nul (8 cœurs
+physiques). (3) Sa première architecture à pleine résolution prenait 59 s/époque ; nous l'avons remplacée
+par un \emph{stem} à stride 2 (4$\times$ plus rapide) ; nous n'avons pas mesuré si ce choix coûte en précision.
+
+\section{Contributions}
+(À compléter : rôle de chaque membre ; pour une participation individuelle, une seule ligne.) \emph{Nous déclarons que tout le travail présenté dans ce rapport est celui des auteurs.}
+
+\section*{Références}
+\small
+[1] K. He et al., \emph{Identity Mappings in Deep Residual Networks}, ECCV 2016. \quad
+[2] G. Ke et al., \emph{LightGBM}, NeurIPS 2017. \quad
+[3] Y. D. Hezaveh, L. Perreault Levasseur, P. J. Marshall, \emph{Fast automated analysis of strong
+gravitational lenses with convolutional neural networks}, Nature 548, 2017. \quad
+[4] P. Schneider, J. Ehlers, E. Falco, \emph{Gravitational Lenses}, Springer 1992. \quad
+[5] I. Loshchilov, F. Hutter, \emph{Decoupled Weight Decay Regularization}, ICLR 2019.
+\end{document}
