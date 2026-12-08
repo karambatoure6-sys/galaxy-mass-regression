@@ -3,14 +3,14 @@
 \usepackage[T1]{fontenc}
 \usepackage[french]{babel}
 \usepackage[margin=1.7cm]{geometry}
-\usepackage{graphicx,booktabs,amsmath,hyperref,caption,xcolor}
+\usepackage{graphicx,booktabs,amsmath,hyperref,caption}
 \captionsetup{font=small}
+\hypersetup{hidelinks}
 \setlength{\parskip}{3pt}
 \setlength{\parindent}{0pt}
-\newcommand{\todo}[1]{\textcolor{red}{[#1]}}
 \title{\vspace{-1.6cm}Deuxième compétition Kaggle --- masse des lentilles gravitationnelles fortes\\
 \large IFT3395 / IFT6390}
-\author{Équipe Kaggle : \todo{nom de l'équipe} \quad --- \quad \todo{Prénom Nom}, matricule \todo{XXXXXXXX}}
+\author{Équipe Kaggle : \texttt{ift6390\_karamba\_toure} \quad --- \quad Karamba Touré, matricule 20382697}
 \date{\vspace{-0.8cm}}
 \begin{document}
 \maketitle
@@ -85,8 +85,7 @@ pire que la moyenne. Pour vérifier la simulation, un classifieur LightGBM doit 
 des vraies images de test : AUC 1.00 sur le train propre, 0.95 avec le bruit, 0.55 avec bruit et décalage.
 
 Les 5 folds du CNN donnent entre 0.025 et 0.028 (écart-type 0.0014) et les deux graines diffèrent de
-0.004 dex en moyenne. Le score public de la soumission finale est \todo{score public}. \todo{À compléter :
-écart avec l'estimation de 0.026 et explication.} Deux sources d'écart sont attendues : le classement public
+0.004 dex en moyenne. Deux sources d'écart avec le classement sont attendues : le classement public
 ne porte que sur 518 images, et la simulation n'est pas parfaite (AUC 0.55 et non 0.50). L'écart moyen
 entre CNN et LightGBM vaut 0.021 dex sur la validation comme sur le test, ce qui suggère que le test reste
 dans le domaine simulé.
@@ -159,7 +158,8 @@ montré que les lentilles y sont décentrées. Ce modèle aurait obtenu environ 
 test (tableau~\ref{tab:abl}). La version finale simule le décalage et apprend la position de la lentille.
 
 \section{Déclaration des contributions}
-\todo{Rôle de chaque membre.} \emph{Nous déclarons que tout le travail présenté dans ce rapport est celui des auteurs.}
+Travail individuel (IFT6390) : exploration, code, expériences et rédaction par Karamba Touré.
+\emph{Nous déclarons que tout le travail présenté dans ce rapport est celui des auteurs.}
 
 \section*{Références}
 \small
