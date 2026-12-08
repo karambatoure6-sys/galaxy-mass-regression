@@ -37,6 +37,8 @@ def fig_domain(X, Xte, off):
 
 
 def fig_results(y, members):
+    """Left: ablation bar chart (results_ablation_shift.json). Right: OOF predictions of `members`
+    (outputs/oof_<members>.npy) against the true masses."""
     fig, ax = plt.subplots(1, 2, figsize=(7.2, 2.6))
     abl = json.load(open(OUT / "results_ablation_shift.json"))
     names = list(abl)

@@ -18,6 +18,14 @@ CENTER = 31.5  # the lens sits at the image centre (between pixels 31 and 32)
 
 
 def load_data():
+    """Load the competition files from the repository root.
+
+    Returns
+    -------
+    X : (2000, 64, 64) float32, clean training images.
+    y : (2000,) float32, log10 of the lens mass (solar masses).
+    Xt : (1036, 64, 64) float32, noisy and off-centre test images.
+    """
     X = np.load(ROOT / "train_images.npy").astype(np.float32)
     y = pd.read_csv(ROOT / "train_labels.csv")["log10_mass"].to_numpy().astype(np.float32)
     Xt = np.load(ROOT / "test_images.npy").astype(np.float32)
@@ -54,6 +62,7 @@ def folds(n, k=N_FOLDS, seed=42, y=None):
     if y is None:
         fold_id[rng.permutation(n)] = np.arange(n) % k
     else:
+        # sort by target, then spread every block of k consecutive targets over the k folds
         order = np.argsort(y + 1e-9 * rng.random(n))
         for start in range(0, n, k):
             blk = order[start:start + k]
@@ -67,10 +76,12 @@ def noisy_validation_set(X, seed=1234):
 
 
 def mae(a, b):
+    """Mean absolute error in dex, the competition metric."""
     return float(np.mean(np.abs(np.asarray(a) - np.asarray(b))))
 
 
 def write_submission(pred, name):
+    """Write a Kaggle submission (columns id, log10_mass; ids 0..N-1) to outputs/ and return its path."""
     df = pd.DataFrame({"id": np.arange(len(pred)), "log10_mass": np.asarray(pred, dtype=float)})
     path = OUT / name
     df.to_csv(path, index=False, float_format="%.6f")

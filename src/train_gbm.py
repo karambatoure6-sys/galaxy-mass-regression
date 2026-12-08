@@ -27,6 +27,8 @@ N_COPIES = 4
 
 
 def main():
+    """Build train/validation/test feature matrices, fit the three models per fold, save OOF and
+    test predictions (outputs/oof_*.npy, test_*.npy) and one submission per model."""
     ap = argparse.ArgumentParser()
     ap.add_argument("--center", choices=["none", "cnn"], default="cnn")
     ap.add_argument("--cnn_tag", default="s0")

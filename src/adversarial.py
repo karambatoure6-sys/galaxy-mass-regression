@@ -16,6 +16,7 @@ from features import feature_matrix
 
 
 def auc(Fa, Fb):
+    """5-fold cross-validated ROC AUC of a LightGBM classifier separating feature sets Fa and Fb."""
     Xc = np.vstack([Fa, Fb])
     lab = np.r_[np.zeros(len(Fa)), np.ones(len(Fb))]
     clf = lgb.LGBMClassifier(n_estimators=300, learning_rate=0.05, num_leaves=15, verbose=-1)
@@ -24,6 +25,7 @@ def auc(Fa, Fb):
 
 
 def main():
+    """Print and save (outputs/results_adversarial.json) the AUC for each simulation setting."""
     X, y, Xte = load_data()
     rng = np.random.default_rng(7)
     Fte, _ = feature_matrix(Xte)

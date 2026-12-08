@@ -4,8 +4,8 @@ Stage `loc`  : one split, Gaussian shift prior; used to estimate the lens offset
 Stage `mass` : K folds, shifts resampled from the estimated test offsets; OOF + test predictions.
 
 Examples
-  python train_cnn.py --stage loc  --epochs 60
-  python train_cnn.py --stage mass --epochs 150 --seed 0 --tag s0
+  python train_cnn.py --stage loc  --epochs 40
+  python train_cnn.py --stage mass --epochs 80 --seed 0 --tag s0
 """
 import argparse
 import json
@@ -18,8 +18,8 @@ import torch.nn.functional as F
 from cnn import EMA, LensNet, ShiftSampler, augment, predict_tta, translate, add_noise_t
 from common import OUT, folds, load_data, mae, write_submission
 
-Y_MU, Y_SD = 11.5876, 0.146
-POS_SCALE = 5.0
+Y_MU, Y_SD = 11.5876, 0.146  # training mean / std of log10 M: the network predicts (y - mu) / sd
+POS_SCALE = 5.0  # offsets (px) are divided by this so the two losses have similar magnitudes
 
 
 def make_val_set(X, sampler, seed):
@@ -34,6 +34,13 @@ def make_val_set(X, sampler, seed):
 
 
 def train_one(Xtr, ytr, Xva, yva, sva, sampler, epochs, seed, width, lr, bs=64, pos_w=0.3, log_every=10):
+    """Train one LensNet on clean images Xtr (augmented on the fly) and return its EMA copy.
+
+    Loss = L1 on the standardised mass (the metric is MAE) + pos_w * smooth L1 on the lens offset.
+    AdamW with a one-cycle schedule; every `log_every` epochs the EMA model is scored on the fixed
+    validation set (Xva, yva, true offsets sva) with D4 test-time augmentation.
+    Returns (model, history) with history = [(epoch, val MAE, mean position error in px), ...].
+    """
     torch.manual_seed(seed)
     g = torch.Generator().manual_seed(seed)
     model = LensNet(width=width)
@@ -75,6 +82,7 @@ def train_one(Xtr, ytr, Xva, yva, sva, sampler, epochs, seed, width, lr, bs=64, 
 
 
 def main():
+    """Command-line entry point; see the module docstring for the two stages."""
     ap = argparse.ArgumentParser()
     ap.add_argument("--stage", choices=["loc", "mass"], default="mass")
     ap.add_argument("--epochs", type=int, default=150)
@@ -103,6 +111,7 @@ def main():
         print("test dx/dy std", off.std(0).round(2), "mean", off.mean(0).round(2))
         return
 
+    # stage `mass`: training shifts follow the offsets the `loc` model predicted on the test set
     emp = np.load(OUT / "test_offsets_loc.npy")
     sampler = ShiftSampler(empirical=emp, jitter=1.0, max_shift=16.0)
     fid = folds(len(X), y=y)

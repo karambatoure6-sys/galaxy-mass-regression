@@ -16,9 +16,15 @@ from common import OUT, folds, load_data, mae, write_submission
 
 
 def fit_weights(P, y):
+    """Weights w >= 0, sum(w) = 1, minimising MAE(P @ w, y). P: (N, M) predictions of M models.
+
+    The simplex constraint is handled with a softmax parametrisation; Nelder-Mead is run from two
+    starting points and the best solution is kept.
+    """
     k = P.shape[1]
 
     def loss(z):
+        """MAE of the blend for softmax logits z."""
         w = np.exp(z) / np.exp(z).sum()
         return np.mean(np.abs(P @ w - y))
 
@@ -29,6 +35,8 @@ def fit_weights(P, y):
 
 
 def main(names):
+    """Blend the models whose outputs/oof_<name>.npy and test_<name>.npy exist; write
+    outputs/submission_ensemble.csv."""
     _, y, _ = load_data()
     P = np.stack([np.load(OUT / f"oof_{n}.npy") for n in names], 1)
     T = np.stack([np.load(OUT / f"test_{n}.npy") for n in names], 1)

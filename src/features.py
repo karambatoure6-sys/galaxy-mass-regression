@@ -16,6 +16,10 @@ N_ANG = 16
 
 
 def clean(img, smooth=1.0, k=1.5):
+    """Smooth with a Gaussian (std `smooth` px) and zero every pixel below k noise std.
+
+    Returns the thresholded image (used for flux-weighted statistics) and the smoothed image.
+    """
     s = ndimage.gaussian_filter(img, smooth)
     # noise std after Gaussian smoothing (white noise): sigma / (2 sqrt(pi) smooth)
     thr = k * SIGMA_TEST / (2 * np.sqrt(np.pi) * smooth)
@@ -93,6 +97,11 @@ def image_features(img, offset=(0.0, 0.0)):
 
 
 def feature_matrix(images, offsets=None):
+    """Compute image_features for every image.
+
+    offsets: (N, 2) lens positions relative to the image centre, or None for a centred lens.
+    Returns the (N, D) float32 matrix and the list of the D feature names.
+    """
     if offsets is None:
         offsets = np.zeros((len(images), 2))
     rows = [image_features(im, o) for im, o in zip(images, offsets)]

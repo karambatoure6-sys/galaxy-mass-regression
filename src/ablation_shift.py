@@ -16,6 +16,8 @@ from train_cnn import make_val_set
 
 
 def main():
+    """Fit LightGBM in 5-fold CV for each training simulation and score it on each validation
+    domain; results go to outputs/results_ablation_shift.json."""
     X, y, _ = load_data()
     fid = folds(len(X), y=y)
     K = fid.max() + 1
@@ -24,6 +26,7 @@ def main():
     sampler = ShiftSampler(empirical=np.load(OUT / "test_offsets_loc.npy"), jitter=1.0, max_shift=16.0)
 
     def shifted(A):
+        """Shift every image by an offset drawn from the test offset distribution."""
         s = sampler(len(A), gen)
         return translate(torch.as_tensor(A)[:, None], s[:, 0], s[:, 1])[:, 0].numpy()
 

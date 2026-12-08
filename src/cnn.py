@@ -13,6 +13,8 @@ INPUT_SCALE = 0.3  # arcsinh(x / INPUT_SCALE): compresses the 300:1 dynamic rang
 
 
 def preprocess(x):
+    """Network input transform: arcsinh is linear near 0 (keeps the noise Gaussian-like) and
+    logarithmic for bright pixels, so faint arcs and bright rings share a usable range."""
     return torch.asinh(x / INPUT_SCALE)
 
 
@@ -57,10 +59,13 @@ class ShiftSampler:
     If `empirical` offsets are given (e.g. predicted on the test set), resample them + jitter."""
 
     def __init__(self, std=4.0, max_shift=14.0, empirical=None, jitter=1.0):
+        """std: Gaussian prior width (px); max_shift: clip (px); empirical: (N, 2) offsets to resample;
+        jitter: std (px) of the Gaussian noise added to resampled offsets."""
         self.std, self.max_shift, self.jitter = std, max_shift, jitter
         self.emp = None if empirical is None else torch.as_tensor(empirical, dtype=torch.float32)
 
     def __call__(self, n, gen=None):
+        """Return n offsets as a (n, 2) tensor [dx, dy] in pixels."""
         if self.emp is not None:
             idx = torch.randint(len(self.emp), (n,), generator=gen)
             s = self.emp[idx] + self.jitter * torch.randn(n, 2, generator=gen)
@@ -76,6 +81,8 @@ class ShiftSampler:
 def augment(x, shift_sampler, gen=None, noise=True):
     """x: clean (B,1,64,64). Returns noisy augmented batch and the lens offset (B,2) [dx, dy]."""
     B = x.shape[0]
+    # order matters: rotate/flip, then shift, then add noise (in the test set the noise is
+    # added to the already off-centre image, so padded borders must be noisy too)
     k = int(torch.randint(8, (1,), generator=gen))
     x = d4(x, k)
     s = shift_sampler(B, gen)
@@ -90,6 +97,9 @@ def augment(x, shift_sampler, gen=None, noise=True):
 
 # ----------------------------------------------------------------------------------------------
 class PreActBlock(nn.Module):
+    """Pre-activation residual block (He et al., 2016): BN-GELU-conv twice, plus a shortcut
+    (1x1 conv when the shape changes). Optional spatial dropout between the two convolutions."""
+
     def __init__(self, cin, cout, stride=1, drop=0.0):
         super().__init__()
         self.bn1 = nn.BatchNorm2d(cin)
@@ -102,6 +112,7 @@ class PreActBlock(nn.Module):
             self.short = nn.Conv2d(cin, cout, 1, stride, bias=False)
 
     def forward(self, x):
+        """(B, cin, H, W) -> (B, cout, H/stride, W/stride)."""
         o = F.gelu(self.bn1(x))
         sc = self.short(o) if self.short is not None else x
         o = self.conv1(o)
@@ -110,11 +121,13 @@ class PreActBlock(nn.Module):
 
 
 class LensNet(nn.Module):
-    """Pre-activation ResNet, 64x64 -> 8x8. Heads: mass (1) and lens offset (2).
+    """Pre-activation ResNet, 64x64 -> 4x4 feature map. Heads: mass (1) and lens offset (2).
     Global average pooling makes the mass head (nearly) translation invariant; CoordConv-free on
     purpose because the lens is not at a fixed position in the test set."""
 
     def __init__(self, width=32, drop=0.1):
+        """width: channels of the first stage (doubled at each of the 3 downsamplings);
+        drop: spatial dropout rate in the second block of each stage."""
         super().__init__()
         w = width
         # 5x5 stride-2 stem: images are PSF-smoothed, so 64->32 loses little; 4x cheaper on CPU
@@ -132,7 +145,9 @@ class LensNet(nn.Module):
         self.pos_head = nn.Sequential(nn.Linear(16 * 4 * 4, 128), nn.GELU(), nn.Linear(128, 2))
 
     def forward(self, x):
+        """x: raw images (B, 1, 64, 64). Returns standardised mass (B,) and lens offset (B, 2) in px."""
         h = F.gelu(self.bn(self.layers(self.stem(preprocess(x)))))
+        # mean + max pooling: the mass head does not depend on where the lens sits in the image
         pooled = torch.cat([h.mean((2, 3)), h.amax((2, 3))], 1)
         mass = self.mass_head(pooled).squeeze(1)
         pos = self.pos_head(self.pos_conv(h).flatten(1))
@@ -140,12 +155,16 @@ class LensNet(nn.Module):
 
 
 class EMA:
+    """Exponential moving average of the model weights; the averaged weights are the ones evaluated
+    and saved, which smooths out the noise of the last optimisation steps."""
+
     def __init__(self, model, decay=0.995):
         self.decay = decay
         self.shadow = {k: v.detach().clone() for k, v in model.state_dict().items()}
 
     @torch.no_grad()
     def update(self, model):
+        """shadow <- decay * shadow + (1 - decay) * weights; integer buffers are copied as is."""
         for k, v in model.state_dict().items():
             if v.dtype.is_floating_point:
                 self.shadow[k].mul_(self.decay).add_(v.detach(), alpha=1 - self.decay)
@@ -153,6 +172,7 @@ class EMA:
                 self.shadow[k].copy_(v)
 
     def copy_to(self, model):
+        """Load the averaged weights into `model`."""
         model.load_state_dict(self.shadow)
 
 
